@@ -3,5 +3,5 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
-  <Project Path="EasyVulkan/EasyVulkan.vcxproj" />
+  <Project Path="EasyVulkan/EasyVulkan.vcxproj" Id="2d670d25-4ac8-42fb-ad4e-c26f29b4d17f" />
 </Solution>

@@ -21,6 +21,20 @@ bool InitializeWindow(VkExtent2D size, bool fullScreen = false, bool isResizable
 	// 窗口可延伸性
 	glfwWindowHint(GLFW_RESIZABLE, isResizable);
 
+	uint32_t extensionCount = 0;
+	const char** extensionNames;
+	extensionNames = glfwGetRequiredInstanceExtensions(&extensionCount);
+	if (!extensionNames)
+	{
+		std::cout << std::format("[ InitializeWindow ]\nVulkan is not available on this machine!\n");
+		glfwTerminate();
+		return false;
+	}
+	for (size_t i = 0; i < extensionCount; i++)
+	{
+		graphicsBase::Base().AddInstanceExtension(extensionNames[i]);
+	}
+		
 	// 创建窗口
 	// 其第四个参数用于指定全屏模式的显示器，若为nullptr则使用窗口模式，第五个参数可传入一个其他窗口的指针，用于与其他窗口分享内容。
 	// pWindow = glfwCreateWindow(size.width, size.height, windowTitle, nullptr, nullptr);
