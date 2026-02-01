@@ -92,15 +92,17 @@ bool InitializeWindow(VkExtent2D size, bool fullScreen = false, bool isResizable
 		//创建逻辑设备
 		graphicsBase::Base().CreateDevice())
 		return false;
-	//----------------------------------------
 
-	/*待Ch1-4填充*/
+	// swapchain
+	if (graphicsBase::Base().CreateSwapchain(limitFrameRate)) return false;
 	return true;
 }
 
 // 终止窗口时调用，清理GLFW
 void TerminateWindow() {
-	/*待后续填充*/
+	using namespace vulkan;
+	// 终止窗口前,确保Vulkan没有与窗口系统的呈现引擎进行交互
+	graphicsBase::Base().WaitIdle();
 	glfwTerminate();
 	// 不需要手动 delete pMode
 }
