@@ -4,6 +4,11 @@
 namespace vulkan {
     // 定义一个单例类graphicsBase，该类将被用于管理Vulkan中那些最基础的对象和行为
     class graphicsBase {
+
+        // vk version
+        uint32_t apiVersion = VK_API_VERSION_1_0;
+
+
         //静态变量
         static graphicsBase singleton;
         //--------------------
@@ -30,7 +35,35 @@ namespace vulkan {
         VkDebugUtilsMessengerEXT debugMessenger;
 
         VkResult CreateDebugMessenger() {
-            /*待Ch1-3填充*/
+            static PFN_vkDebugUtilsMessengerCallbackEXT DebugUtilsMessengerCallback = [](
+                VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+                VkDebugUtilsMessageTypeFlagsEXT messageTypes,
+                const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
+                void* pUserData)->VkBool32 {
+                    std::cout << std::format("{}\n\n", pCallbackData->pMessage);
+                    return VK_FALSE;
+                };
+            VkDebugUtilsMessengerCreateInfoEXT debugUtilsMessengerCreateInfo = {
+                .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+                .messageSeverity =
+                    VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+                    VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+                .messageType =
+                    VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+                    VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                    VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
+                .pfnUserCallback = DebugUtilsMessengerCallback
+            };
+            PFN_vkCreateDebugUtilsMessengerEXT vkCreateDebugUtilsMessenger =
+                reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT"));
+            if (vkCreateDebugUtilsMessenger) {
+                VkResult result = vkCreateDebugUtilsMessenger(instance, &debugUtilsMessengerCreateInfo, nullptr, &debugMessenger);
+                if (result)
+                    std::cout << std::format("[ graphicsBase ] ERROR\nFailed to create a debug messenger!\nError code: {}\n", int32_t(result));
+                return result;
+            }
+            std::cout << std::format("[ graphicsBase ] ERROR\nFailed to get the function pointer of vkCreateDebugUtilsMessengerEXT!\n");
+            return VK_RESULT_MAX_ENUM;
         }
 
 
@@ -57,7 +90,62 @@ namespace vulkan {
 
         //该函数被DeterminePhysicalDevice(...)调用，用于检查物理设备是否满足所需的队列族类型，并将对应的队列族索引返回到queueFamilyIndices，执行成功时直接将索引写入相应成员变量
         VkResult GetQueueFamilyIndices(VkPhysicalDevice physicalDevice, bool enableGraphicsQueue, bool enableComputeQueue, uint32_t(&queueFamilyIndices)[3]) {
-            /*待Ch1-3填充*/
+            uint32_t queueFamilyCount = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &queueFamilyCount, nullptr);
+            if (!queueFamilyCount)
+                return VK_RESULT_MAX_ENUM;
+            std::vector<VkQueueFamilyProperties> queueFamilyPropertieses(queueFamilyCount);
+            vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &queueFamilyCount, queueFamilyPropertieses.data());
+            auto& [ig, ip, ic] = queueFamilyIndices;
+            ig = ip = ic = VK_QUEUE_FAMILY_IGNORED;
+            for (uint32_t i = 0; i < queueFamilyCount; i++) {
+                //这三个VkBool32变量指示是否可获取（指应该被获取且能获取）相应队列族索引
+                VkBool32
+                    //只在enableGraphicsQueue为true时获取支持图形操作的队列族的索引
+                    supportGraphics = enableGraphicsQueue && queueFamilyPropertieses[i].queueFlags & VK_QUEUE_GRAPHICS_BIT,
+                    supportPresentation = false,
+                    //只在enableComputeQueue为true时获取支持计算的队列族的索引
+                    supportCompute = enableComputeQueue && queueFamilyPropertieses[i].queueFlags & VK_QUEUE_COMPUTE_BIT;
+                //只在创建了window surface时获取支持呈现的队列族的索引
+                if (surface)
+                    if (VkResult result = vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice, i, surface, &supportPresentation)) {
+                        std::cout << std::format("[ graphicsBase ] ERROR\nFailed to determine if the queue family supports presentation!\nError code: {}\n", int32_t(result));
+                        return result;
+                    }
+                //若某队列族同时支持图形操作和计算
+                if (supportGraphics && supportCompute) {
+                    //若需要呈现，最好是三个队列族索引全部相同
+                    if (supportPresentation) {
+                        ig = ip = ic = i;
+                        break;
+                    }
+                    //除非ig和ic都已取得且相同，否则将它们的值覆写为i，以确保两个队列族索引相同
+                    if (ig != ic ||
+                        ig == VK_QUEUE_FAMILY_IGNORED)
+                        ig = ic = i;
+                    //如果不需要呈现，那么已经可以break了
+                    if (!surface)
+                        break;
+                }
+                //若任何一个队列族索引可以被取得但尚未被取得，将其值覆写为i
+                if (supportGraphics &&
+                    ig == VK_QUEUE_FAMILY_IGNORED)
+                    ig = i;
+                if (supportPresentation &&
+                    ip == VK_QUEUE_FAMILY_IGNORED)
+                    ip = i;
+                if (supportCompute &&
+                    ic == VK_QUEUE_FAMILY_IGNORED)
+                    ic = i;
+            }
+            if (ig == VK_QUEUE_FAMILY_IGNORED && enableGraphicsQueue ||
+                ip == VK_QUEUE_FAMILY_IGNORED && surface ||
+                ic == VK_QUEUE_FAMILY_IGNORED && enableComputeQueue)
+                return VK_RESULT_MAX_ENUM;
+            queueFamilyIndex_graphics = ig;
+            queueFamilyIndex_presentation = ip;
+            queueFamilyIndex_compute = ic;
+            return VK_SUCCESS;
         }
 
 
@@ -75,8 +163,7 @@ namespace vulkan {
             /*待Ch1-4填充*/
         }
 
-        // vk version
-        uint32_t apiVersion = VK_API_VERSION_1_0;
+
 
     public:
         //静态函数
@@ -103,19 +190,130 @@ namespace vulkan {
         void AddInstanceExtension(const char* extensionName) {
             AddLayerOrExtension(instanceExtensions, extensionName);
         }
+
         // 该函数用于创建Vulkan实例
-        VkResult CreateInstance(VkInstanceCreateFlags flags = 0) {
-            /*待Ch1-3填充*/
+        VkResult CreateInstance(VkInstanceCreateFlags flags = 0) 
+        {
+            // 验证层及debug messenger扩展
+#ifndef NDEBUG
+            AddInstanceLayer("VK_LAYER_KHRONOS_validation");
+            AddInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+#endif
+            VkApplicationInfo applicationInfo = {
+                .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+                .apiVersion = apiVersion
+            };  
+
+            VkInstanceCreateInfo instanceCreateInfo = {
+                .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+                .flags = flags,
+                .pApplicationInfo = &applicationInfo,
+                .enabledLayerCount = uint32_t(instanceLayers.size()),
+                .ppEnabledLayerNames = instanceLayers.data(),
+                .enabledExtensionCount = uint32_t(instanceExtensions.size()),
+                .ppEnabledExtensionNames = instanceExtensions.data()
+            };
+
+            // function from vulkan_core
+            if (VkResult result = vkCreateInstance(&instanceCreateInfo, nullptr, &instance)) 
+            {
+                std::cout << std::format("[ graphicsBase ] ERROR\nFailed to create a vulkan instance!\nError code: {}\n", int32_t(result));
+                return result;
+            }
+
+            //成功创建Vulkan实例后，输出Vulkan版本
+            std::cout << std::format(
+                "Vulkan API Version: {}.{}.{}\n",
+                VK_VERSION_MAJOR(apiVersion),
+                VK_VERSION_MINOR(apiVersion),
+                VK_VERSION_PATCH(apiVersion));
+#ifndef NDEBUG
+            //创建完Vulkan实例后紧接着创建debug messenger
+            CreateDebugMessenger();
+#endif
+            return VK_SUCCESS;
+
         }
-        // 以下函数用于创建Vulkan实例失败后
+
+        // 检查Instance的Layers是否可用
         VkResult CheckInstanceLayers(std::span<const char*> layersToCheck) {
-            /*待Ch1-3填充*/
+            uint32_t layerCount;
+            std::vector<VkLayerProperties> availableLayers;
+
+            // 参数1：pPropertyCount，参数2：pProperties
+            // 若2为null，则将可用层的数量返回到*1
+            // 若2不为null，则由*1指定所需获取的VkLayerProperties的数量
+            // 若传入的*1等于所有可用层的总数，函数成功时返回VK_SUCCESS，若传入的*1小于可用层总数，返回VK_INCOMPLETE。
+            if (VkResult result = vkEnumerateInstanceLayerProperties(&layerCount, nullptr)) {
+                std::cout << std::format("[ graphicsBase ] ERROR\nFailed to get the count of instance layers!\n");
+                return result;
+            }
+
+            if (layerCount) {
+                availableLayers.resize(layerCount);
+
+                // 若2非nullptr，则将*1个可用层的VkLayerProperties返回到*2
+                if (VkResult result = vkEnumerateInstanceLayerProperties(&layerCount, availableLayers.data())) {
+                    std::cout << std::format("[ graphicsBase ] ERROR\nFailed to enumerate instance layer properties!\nError code: {}\n", int32_t(result));
+                    return result;
+                }
+                for (auto& i : layersToCheck) {
+                    bool found = false;
+                    for (auto& j : availableLayers)
+                        if (!strcmp(i, j.layerName)) {
+                            found = true;
+                            break;
+                        }
+                    if (!found)
+                        i = nullptr;
+                }
+            }
+            else
+                for (auto& i : layersToCheck)
+                    i = nullptr;
+            //一切顺利则返回VK_SUCCESS
+            return VK_SUCCESS;
         }
         void InstanceLayers(const std::vector<const char*>& layerNames) {
             instanceLayers = layerNames;
         }
-        VkResult CheckInstanceExtensions(std::span<const char*> extensionsToCheck, const char* layerName = nullptr) const {
-            /*待Ch1-3填充*/
+        VkResult CheckInstanceExtensions(std::span<const char*> extensionsToCheck, const char* layerName) const {
+            uint32_t extensionCount;
+            std::vector<VkExtensionProperties> availableExtensions;
+            // 和CheckInstanceLayers基本一致，多了一个layerName参数，就是指定取得哪一层的extensions
+            // 因有些扩展隶属于特定的层，在此填入层的名称，若为nullptr，则取得所有默认提供或隐式开启的层的扩展
+            if (VkResult result = vkEnumerateInstanceExtensionProperties(layerName, &extensionCount, nullptr)) 
+            {
+                layerName ?
+                    std::cout << std::format("[ graphicsBase ] ERROR\nFailed to get the count of instance extensions!\nLayer name:{}\n", layerName) :
+                    std::cout << std::format("[ graphicsBase ] ERROR\nFailed to get the count of instance extensions!\n");
+                return result;
+            }
+            if (extensionCount) 
+            {
+                availableExtensions.resize(extensionCount);
+                if (VkResult result = vkEnumerateInstanceExtensionProperties(layerName, &extensionCount, availableExtensions.data())) 
+                {
+                    std::cout << std::format("[ graphicsBase ] ERROR\nFailed to enumerate instance extension properties!\nError code: {}\n", int32_t(result));
+                    return result;
+                }
+                for (auto& i : extensionsToCheck) 
+                {
+                    bool found = false;
+                    for (auto& j : availableExtensions)
+                        if (!strcmp(i, j.extensionName)) 
+                        {
+                            found = true;
+                            break;
+                        }
+                    if (!found)
+                        i = nullptr;
+                }
+            }
+            else
+                for (auto& i : extensionsToCheck)
+                    i = nullptr;
+            return VK_SUCCESS;
         }
         void InstanceExtensions(const std::vector<const char*>& extensionNames) {
             instanceExtensions = extensionNames;
@@ -183,15 +381,141 @@ namespace vulkan {
         }
         //该函数用于获取物理设备
         VkResult GetPhysicalDevices() {
-            /*待Ch1-3填充*/
+            uint32_t deviceCount;
+            if (VkResult result = vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr)) {
+                std::cout << std::format("[ graphicsBase ] ERROR\nFailed to get the count of physical devices!\nError code: {}\n", int32_t(result));
+                return result;
+            }
+            // 0个物理设备，直接abort
+            if (!deviceCount)
+                std::cout << std::format("[ graphicsBase ] ERROR\nFailed to find any physical device supports vulkan!\n"),
+                abort();
+            availablePhysicalDevices.resize(deviceCount);
+            VkResult result = vkEnumeratePhysicalDevices(instance, &deviceCount, availablePhysicalDevices.data());
+            if (result)
+                std::cout << std::format("[ graphicsBase ] ERROR\nFailed to enumerate physical devices!\nError code: {}\n", int32_t(result));
+            return result;
         }
         //该函数用于指定所用物理设备并调用GetQueueFamilyIndices(...)取得队列族索引
-        VkResult DeterminePhysicalDevice(uint32_t deviceIndex = 0, bool enableGraphicsQueue, bool enableComputeQueue = true) {
-            /*待Ch1-3填充*/
+        VkResult DeterminePhysicalDevice(uint32_t deviceIndex = 0, bool enableGraphicsQueue = true, bool enableComputeQueue = true) {
+            //定义一个特殊值用于标记一个队列族索引已被找过但未找到
+            static constexpr uint32_t notFound = INT32_MAX; //== VK_QUEUE_FAMILY_IGNORED & INT32_MAX
+            //定义队列族索引组合的结构体
+            struct queueFamilyIndexCombination {
+                uint32_t graphics = VK_QUEUE_FAMILY_IGNORED;
+                uint32_t presentation = VK_QUEUE_FAMILY_IGNORED;
+                uint32_t compute = VK_QUEUE_FAMILY_IGNORED;
+            };
+            //queueFamilyIndexCombinations用于为各个物理设备保存一份队列族索引组合
+            static std::vector<queueFamilyIndexCombination> queueFamilyIndexCombinations(availablePhysicalDevices.size());
+            auto& [ig, ip, ic] = queueFamilyIndexCombinations[deviceIndex];
+
+            //如果有任何队列族索引已被找过但未找到，返回VK_RESULT_MAX_ENUM
+            if (ig == notFound && enableGraphicsQueue ||
+                ip == notFound && surface ||
+                ic == notFound && enableComputeQueue)
+                return VK_RESULT_MAX_ENUM;
+
+            //如果有任何队列族索引应被获取但还未被找过
+            if (ig == VK_QUEUE_FAMILY_IGNORED && enableGraphicsQueue ||
+                ip == VK_QUEUE_FAMILY_IGNORED && surface ||
+                ic == VK_QUEUE_FAMILY_IGNORED && enableComputeQueue) {
+                uint32_t indices[3];
+                VkResult result = GetQueueFamilyIndices(availablePhysicalDevices[deviceIndex], enableGraphicsQueue, enableComputeQueue, indices);
+                //若GetQueueFamilyIndices(...)返回VK_SUCCESS或VK_RESULT_MAX_ENUM（vkGetPhysicalDeviceSurfaceSupportKHR(...)执行成功但没找齐所需队列族），
+                //说明对所需队列族索引已有结论，保存结果到queueFamilyIndexCombinations[deviceIndex]中相应变量
+                //应被获取的索引若仍为VK_QUEUE_FAMILY_IGNORED，说明未找到相应队列族，VK_QUEUE_FAMILY_IGNORED（~0u）与INT32_MAX做位与得到的数值等于notFound
+                if (result == VK_SUCCESS ||
+                    result == VK_RESULT_MAX_ENUM) {
+                    if (enableGraphicsQueue)
+                        ig = indices[0] & INT32_MAX;
+                    if (surface)
+                        ip = indices[1] & INT32_MAX;
+                    if (enableComputeQueue)
+                        ic = indices[2] & INT32_MAX;
+                }
+                //如果GetQueueFamilyIndices(...)执行失败，return
+                if (result)
+                    return result;
+            }
+
+            //若以上两个if分支皆不执行，则说明所需的队列族索引皆已被获取，从queueFamilyIndexCombinations[deviceIndex]中取得索引
+            else {
+                queueFamilyIndex_graphics = enableGraphicsQueue ? ig : VK_QUEUE_FAMILY_IGNORED;
+                queueFamilyIndex_presentation = surface ? ip : VK_QUEUE_FAMILY_IGNORED;
+                queueFamilyIndex_compute = enableComputeQueue ? ic : VK_QUEUE_FAMILY_IGNORED;
+            }
+            physicalDevice = availablePhysicalDevices[deviceIndex];
+            return VK_SUCCESS;
         }
         //该函数用于创建逻辑设备，并取得队列
         VkResult CreateDevice(VkDeviceCreateFlags flags = 0) {
-            /*待Ch1-3填充*/
+            float queuePriority = 1.f;
+            // graphics，presentation，compute
+            // presentation到底干啥用的？？
+            VkDeviceQueueCreateInfo queueCreateInfos[3] = {
+                {
+                    .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                    .queueCount = 1,
+                    .pQueuePriorities = &queuePriority },
+                {
+                    .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                    .queueCount = 1,
+                    .pQueuePriorities = &queuePriority },
+                {
+                    .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                    .queueCount = 1,
+                    .pQueuePriorities = &queuePriority } };
+            uint32_t queueCreateInfoCount = 0;
+            if (queueFamilyIndex_graphics != VK_QUEUE_FAMILY_IGNORED)
+            {
+                queueCreateInfos[queueCreateInfoCount++].queueFamilyIndex = queueFamilyIndex_graphics;
+            }
+            if (queueFamilyIndex_presentation != VK_QUEUE_FAMILY_IGNORED &&
+                queueFamilyIndex_presentation != queueFamilyIndex_graphics)
+            {
+                queueCreateInfos[queueCreateInfoCount++].queueFamilyIndex = queueFamilyIndex_presentation;
+            }
+            if (queueFamilyIndex_compute != VK_QUEUE_FAMILY_IGNORED &&
+                queueFamilyIndex_compute != queueFamilyIndex_graphics &&
+                queueFamilyIndex_compute != queueFamilyIndex_presentation)
+            {
+                queueCreateInfos[queueCreateInfoCount++].queueFamilyIndex = queueFamilyIndex_compute;
+            }
+            VkPhysicalDeviceFeatures physicalDeviceFeatures;
+            vkGetPhysicalDeviceFeatures(physicalDevice, &physicalDeviceFeatures);
+
+            // 填写deviceCreateInfo
+            VkDeviceCreateInfo deviceCreateInfo = {
+                .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                .flags = flags,
+                .queueCreateInfoCount = queueCreateInfoCount,
+                .pQueueCreateInfos = queueCreateInfos,
+                .enabledExtensionCount = uint32_t(deviceExtensions.size()),
+                .ppEnabledExtensionNames = deviceExtensions.data(),
+                .pEnabledFeatures = &physicalDeviceFeatures
+            };
+
+            // 调用vkCreateDevice
+            if (VkResult result = vkCreateDevice(physicalDevice, &deviceCreateInfo, nullptr, &device)) 
+            {
+                std::cout << std::format("[ graphicsBase ] ERROR\nFailed to create a vulkan logical device!\nError code: {}\n", int32_t(result));
+                return result;
+            }
+            // 取得devicequeue
+            if (queueFamilyIndex_graphics != VK_QUEUE_FAMILY_IGNORED)
+                vkGetDeviceQueue(device, queueFamilyIndex_graphics, 0, &queue_graphics);
+            if (queueFamilyIndex_presentation != VK_QUEUE_FAMILY_IGNORED)
+                vkGetDeviceQueue(device, queueFamilyIndex_presentation, 0, &queue_presentation);
+            if (queueFamilyIndex_compute != VK_QUEUE_FAMILY_IGNORED)
+                vkGetDeviceQueue(device, queueFamilyIndex_compute, 0, &queue_compute);
+
+            vkGetPhysicalDeviceProperties(physicalDevice, &physicalDeviceProperties);
+            vkGetPhysicalDeviceMemoryProperties(physicalDevice, &physicalDeviceMemoryProperties);
+            //输出所用的物理设备名称
+            std::cout << std::format("Renderer: {}\n", physicalDeviceProperties.deviceName);
+            /*待Ch1-4填充*/
+            return VK_SUCCESS;
         }
         //以下函数用于创建逻辑设备失败后
         VkResult CheckDeviceExtensions(std::span<const char*> extensionsToCheck, const char* layerName = nullptr) const {
@@ -251,7 +575,11 @@ namespace vulkan {
                 return apiVersion;
             }
             VkResult UseLatestApiVersion() {
-                /*待Ch1-3填充*/
+                // Vulkan1.0版本中是不支持这个函数的（尽管你下的SDK是新版本，程序在用户电脑上运行时链接的dll可能是Vulkan1.0的）
+                // 所以要先用vkGetInstanceProcAddr(...)尝试取得该函数的指针
+                // 若返回非空指针，则说明可以执行该函数且Vulkan版本至少为1.1，否则说明当前运行环境中Vulkan的最高版本为1.0。
+                if (vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion")) return vkEnumerateInstanceVersion(&apiVersion);
+                return VK_SUCCESS;
             }
 
 

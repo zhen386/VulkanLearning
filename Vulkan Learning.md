@@ -30,7 +30,9 @@ Vulkan核心功能中规定队列支持的操作类型包括图形、计算、�
 
 ### **vkInstance**
 
-**包含Layers和Extensions**
+#### 概述
+
+**Instance包含Layers和Extensions**
 
 层和扩展在Vulkan的核心功能之外，提供了对特定需求、特定平台的支持，还包括特定厂商提供的功能。“扩展”一词顾名思义，而层与扩展的主要区别在于，层有显著的作用范围，比如验证层会检查几乎所有Vulkan相关的函数。此外，有些扩展需要特定的层才能使用。
 
@@ -45,16 +47,64 @@ Vulkan核心功能中规定队列支持的操作类型包括图形、计算、�
 
 #### 指定所需的层和扩展
 
-使用[glfwGetRequiredInstanceExtensions](https://www.glfw.org/docs/latest/group__vulkan.html#ga99ad342d82f4a3421e2864978cb6d1d6)(...)在Windows上取得的扩展名称有两个："VK_KHR_surface"和"VK_KHR_win32_surface"。 如果明知运行环境是Windows，那么也可以直接push而不需要调用[glfwGetRequiredInstanceExtensions](https://www.glfw.org/docs/latest/group__vulkan.html#ga99ad342d82f4a3421e2864978cb6d1d6)(...)：
+首先是平台相关扩展：
 
-```c++
-graphicsBase::Base().AddInstanceExtension("VK_KHR_surface");
-graphicsBase::Base().AddInstanceExtension("VK_KHR_win32_surface");
-```
+> extensionNames = glfwGetRequiredInstanceExtensions(&extensionCount);
 
-接着是设备级别的扩展，所需的只有"VK_KHR_swapchain"：
+使用glfw的以上函数来获取平台相关的扩展，win下有这两个：
+
+> VK_KHR_surface
+> VK_KHR_win32_surface
+
+然后是设备级别扩展：
+
+> VK_KHR_swapchain
+> 也可以使用定义的宏：VK_KHR_SWAPCHAIN_EXTENSION_NAME
+
+#### 创建实例
+
+##### 填写结构体
+
+几乎创建任何Vulkan对象都得填写一个创建信息结构体，对于VkInstance，这个结构体叫[VkInstanceCreateInfo](https://renderdoc.org/vkspec_chunked/chap4.html#VkInstanceCreateInfo):
+
+![image-20260131175257435](./Vulkan%20Learning.assets/image-20260131175257435.png)
+
+- Vulkan的各种创建信息结构体中皆有个pNext，这是为了可扩展性设置的，它指向一些Vulkan1.0后的版本或与特定厂商的扩展相关的结构体。今后如无必要不做特意说明，其值填写为nullptr。
+- flags也是个很常见的东西，它被用于指定一些特殊要求，有些创建信息中的flags可以填写内容，有些目前没有任何可用的flag bit。这里flags只有一个与扩展相关的可用的bit。今后如无必要亦不做特意说明，其值填写为0。
+
+![image-20260131175938748](./Vulkan%20Learning.assets/image-20260131175938748.png)
+
+结构体套结构体，好多信息好爽
+
+重要的是apiVersion，这个参数决定了所用的VulkanAPI版本号。版本号总是能有三个部分，你可以用VK_MAKE_VERSION(major, minor, patch)计算版本号。apiVersion不关心patch版本号，所以请直接使用宏VK_API_VERSION_1_0或VK_API_VERSION_1_1或VK_API_VERSION_1_2或VK_API_VERSION_1_3。
+
+##### 调用创建函数
+
+填写了以上两个结构体后，使用[vkCreateInstance](https://renderdoc.org/vkspec_chunked/chap4.html#vkCreateInstance)(...)来创建Vulkan实例：
+
+![image-20260131180222318](./Vulkan%20Learning.assets/image-20260131180222318.png)
+
+##### 检查Layers是否可用
+
+用[vkEnumerateInstanceLayerProperties](https://renderdoc.org/vkspec_chunked/chap45.html#vkEnumerateInstanceLayerProperties)(...)取得可用层的列表。
+
+![image-20260131180932783](./Vulkan%20Learning.assets/image-20260131180932783.png)
+
+- 若传入的*pPropertyCount等于所有可用层的总数，函数成功时返回VK_SUCCESS，若传入的*pPropertyCount小于可用层总数，返回VK_INCOMPLETE。
+
+##### 检查实例级别Extensions是否可用
+
+[vkEnumerateInstanceExtensionProperties](https://renderdoc.org/vkspec_chunked/chap45.html#vkEnumerateInstanceExtensionProperties)(...)取得可用扩展的列表：
+
+![image-20260131181906382](./Vulkan%20Learning.assets/image-20260131181906382.png)
+
+他一定要把表格写那么长么
+
+这个和layers基本一样
 
 ### debug messenger
+
+
 
 ### window surafce
 
