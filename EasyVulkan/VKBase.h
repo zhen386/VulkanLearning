@@ -6,6 +6,27 @@ namespace vulkan {
     //全局常量用constexpr修饰定义在类外：
     constexpr VkExtent2D defaultWindowSize = { 1280, 720 };
 
+#ifndef NDEBUG
+#define ENABLE_DEBUG_MESSENGER true
+#else
+#define ENABLE_DEBUG_MESSENGER false
+#endif
+
+    // 用于析构器中销毁Vulkan对象的宏，该宏调用相应Destroy函数后将handle设置为VK_NULL_HANDLE，以防止重复析构
+#define DestroyHandleBy(Func) if (handle) { Func(graphicsBase::Base().Device(), handle, nullptr); handle = VK_NULL_HANDLE; }
+    // 用于移动构造器中的宏，该宏复制来自另一对象的handle后，将另一对象的handle设置为VK_NULL_HANDLE，转移析构权限
+#define MoveHandle handle = other.handle; other.handle = VK_NULL_HANDLE;
+
+#define DefineMoveAssignmentOperator(type) type& operator=(type&& other) { this->~type(); MoveHandle; return *this; }
+
+    // 该宏定义转换函数，通过返回handle将封装类型对象隐式转换到被封装handle的原始类型：
+#define DefineHandleTypeOperator operator decltype(handle)() const { return handle; }
+    // 该宏定义转换函数，用于取得被封装handle的地址
+#define DefineAddressFunction const decltype(handle)* Address() const { return &handle; }
+    // 这个宏用来把函数分割成能被多次执行，以及只执行一次的两个部分
+#define ExecuteOnce(...) { static bool executed = false; if (executed) return __VA_ARGS__; executed = true; }
+    // 将std::cout替换成outStream方便你把错误信息输出到自定义的位置
+    inline auto& outStream = std::cout; //不是constexpr，因为std::cout具有外部链接
 
     // 定义一个单例类graphicsBase，该类将被用于管理Vulkan中那些最基础的对象和行为
     class graphicsBase {
@@ -248,18 +269,14 @@ namespace vulkan {
         }
 
         // 该函数用于创建Vulkan实例
-        VkResult CreateInstance(VkInstanceCreateFlags flags = 0) 
-        {
-            // 验证层及debug messenger扩展
-#ifndef NDEBUG
-            AddInstanceLayer("VK_LAYER_KHRONOS_validation");
-            AddInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-#endif
+        result_t CreateInstance(VkInstanceCreateFlags flags = 0) {
+            if constexpr (ENABLE_DEBUG_MESSENGER)
+                AddInstanceLayer("VK_LAYER_KHRONOS_validation"),
+                AddInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             VkApplicationInfo applicationInfo = {
                 .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
                 .apiVersion = apiVersion
-            };  
-
+            };
             VkInstanceCreateInfo instanceCreateInfo = {
                 .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
                 .flags = flags,
@@ -269,26 +286,18 @@ namespace vulkan {
                 .enabledExtensionCount = uint32_t(instanceExtensions.size()),
                 .ppEnabledExtensionNames = instanceExtensions.data()
             };
-
-            // function from vulkan_core
-            if (VkResult result = vkCreateInstance(&instanceCreateInfo, nullptr, &instance)) 
-            {
+            if (VkResult result = vkCreateInstance(&instanceCreateInfo, nullptr, &instance)) {
                 std::cout << std::format("[ graphicsBase ] ERROR\nFailed to create a vulkan instance!\nError code: {}\n", int32_t(result));
                 return result;
             }
-
-            //成功创建Vulkan实例后，输出Vulkan版本
             std::cout << std::format(
                 "Vulkan API Version: {}.{}.{}\n",
-                VK_VERSION_MAJOR(apiVersion),
-                VK_VERSION_MINOR(apiVersion),
-                VK_VERSION_PATCH(apiVersion));
-#ifndef NDEBUG
-            //创建完Vulkan实例后紧接着创建debug messenger
-            CreateDebugMessenger();
-#endif
+                VK_API_VERSION_MAJOR(apiVersion),
+                VK_API_VERSION_MINOR(apiVersion),
+                VK_API_VERSION_PATCH(apiVersion));
+            if constexpr (ENABLE_DEBUG_MESSENGER)
+                CreateDebugMessenger();
             return VK_SUCCESS;
-
         }
 
         // 检查Instance的Layers是否可用
@@ -875,4 +884,86 @@ namespace vulkan {
 
     };
     inline graphicsBase graphicsBase::singleton;
+
+
+
+    //情况1：根据函数返回值确定是否抛异常
+#ifdef VK_RESULT_THROW
+    class result_t {
+        VkResult result;
+    public:
+        static void(*callback_throw)(VkResult);
+        result_t(VkResult result) :result(result) {}
+        result_t(result_t&& other) noexcept :result(other.result) { other.result = VK_SUCCESS; }
+        ~result_t() noexcept(false) {
+            if (uint32_t(result) < VK_RESULT_MAX_ENUM)
+                return;
+            if (callback_throw)
+                callback_throw(result);
+            throw result;
+        }
+        operator VkResult() {
+            VkResult result = this->result;
+            this->result = VK_SUCCESS;
+            return result;
+        }
+    };
+    inline void(*result_t::callback_throw)(VkResult);
+
+    //情况2：若抛弃函数返回值，让编译器发出警告
+#elifdef VK_RESULT_NODISCARD
+    struct [[nodiscard]] result_t {
+        VkResult result;
+        result_t(VkResult result) :result(result) {}
+        operator VkResult() const { return result; }
+    };
+    //在本文件中关闭弃值提醒（因为我懒得做处理）
+#pragma warning(disable:4834)
+#pragma warning(disable:6031)
+
+//情况3：啥都不干
+#else
+    using result_t = VkResult;
+#endif
+
+    template<typename T>
+    class arrayRef {
+        T* const pArray = nullptr;
+        size_t count = 0;
+    public:
+        //从空参数构造，count为0
+        arrayRef() = default;
+        //从单个对象构造，count为1
+        arrayRef(T& data) :pArray(&data), count(1) {}
+        // 从符合要求的标准库容器构造
+        template<typename R>
+        arrayRef(R&& range) requires requires(R r) {
+            requires std::ranges::contiguous_range<R>;
+            requires std::ranges::sized_range<R>;
+            requires std::ranges::borrowed_range<R>;
+            requires std::convertible_to<decltype(std::ranges::data(r)), T*>;
+            requires sizeof(std::iter_value_t<R>) == sizeof(T);
+        } :pArray(std::ranges::data(range)), count(std::ranges::size(range)) {}
+        //从指针和元素个数构造
+        arrayRef(T* pData, size_t elementCount) :pArray(pData), count(elementCount) {}
+        //若T带const修饰，兼容从对应的无const修饰版本的arrayRef构造
+        arrayRef(const arrayRef<std::remove_const_t<T>>& other) :pArray(other.Pointer()), count(other.Count()) {}
+        //Getter
+        T* Pointer() const { return pArray; }
+        size_t Count() const { return count; }
+        //Const Function
+        T& operator[](size_t index) const { return pArray[index]; }
+        T* begin() const { return pArray; }
+        T* end() const { return pArray + count; }
+        //Non-const Function
+        //禁止复制/移动赋值（arrayRef旨在模拟“对数组的引用”，用处归根结底只是传参，故使其同C++引用的底层地址一样，防止初始化后被修改）
+        arrayRef& operator=(const arrayRef&) = delete;
+
+        // 错误弹出窗口回调函数定义，这里暂时不知道放在哪
+        //需要windows.h和Win32窗口，hWindow是窗口的handle
+        result_t::callback_throw = [](VkResult) {
+            MessageBoxA(hWindow, outStream.ss.str().c_str(), nullptr, MB_OK);
+            };
+
+    };
 }
