@@ -186,6 +186,9 @@ namespace vulkan {
         std::vector <VkImage> swapchainImages;
         std::vector <VkImageView> swapchainImageViews;
 
+        //当前取得的交换链图像索引
+        uint32_t currentImageIndex = 0;
+
         // 回调函数
         std::vector<void(*)()> callbacks_createSwapchain;
         std::vector<void(*)()> callbacks_destroySwapchain;
@@ -858,6 +861,32 @@ namespace vulkan {
                 return VK_SUCCESS;
             }
 
+            //Getter
+            uint32_t CurrentImageIndex() const { return currentImageIndex; }
+            //该函数用于获取交换链图像索引到currentImageIndex，以及在需要重建交换链时调用RecreateSwapchain()、重建交换链后销毁旧交换链
+            result_t SwapImage(VkSemaphore semaphore_imageIsAvailable) 
+            {
+                //销毁旧交换链（若存在）
+                if (swapchainCreateInfo.oldSwapchain && swapchainCreateInfo.oldSwapchain != swapchain) 
+                {
+                    vkDestroySwapchainKHR(device, swapchainCreateInfo.oldSwapchain, nullptr);
+                    swapchainCreateInfo.oldSwapchain = VK_NULL_HANDLE;
+                }
+                //获取交换链图像索引
+                while (VkResult result = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, semaphore_imageIsAvailable, VK_NULL_HANDLE, &currentImageIndex))
+                    switch (result) {
+                    case VK_SUBOPTIMAL_KHR:
+                    case VK_ERROR_OUT_OF_DATE_KHR:
+                        if (VkResult result = RecreateSwapchain())
+                            return result;
+                        break; //注意重建交换链后仍需要获取图像，通过break递归，再次执行while的条件判定语句
+                    default:
+                        outStream << std::format("[ graphicsBase ] ERROR\nFailed to acquire the next image!\nError code: {}\n", int32_t(result));
+                        return result;
+                    }
+                return VK_SUCCESS;
+            }
+
             // vk version
             //Getter
             uint32_t ApiVersion() const {
@@ -965,5 +994,94 @@ namespace vulkan {
             MessageBoxA(hWindow, outStream.ss.str().c_str(), nullptr, MB_OK);
             };
 
+    };
+
+
+    class fence {
+        VkFence handle = VK_NULL_HANDLE;
+    public:
+        //fence() = default;
+        fence(VkFenceCreateInfo& createInfo) {
+            Create(createInfo);
+        }
+        //默认构造器创建未置位的栅栏
+        fence(VkFenceCreateFlags flags = 0) {
+            Create(flags);
+        }
+        fence(fence&& other) noexcept { MoveHandle; }
+        ~fence() { DestroyHandleBy(vkDestroyFence); }
+        //Getter
+        DefineHandleTypeOperator;
+        DefineAddressFunction;
+        //Const Function
+        result_t Wait() const {
+            VkResult result = vkWaitForFences(graphicsBase::Base().Device(), 1, &handle, false, UINT64_MAX);
+            if (result)
+                outStream << std::format("[ fence ] ERROR\nFailed to wait for the fence!\nError code: {}\n", int32_t(result));
+            return result;
+        }
+        result_t Reset() const {
+            VkResult result = vkResetFences(graphicsBase::Base().Device(), 1, &handle);
+            if (result)
+                outStream << std::format("[ fence ] ERROR\nFailed to reset the fence!\nError code: {}\n", int32_t(result));
+            return result;
+        }
+        //因为“等待后立刻重置”的情形经常出现，定义此函数
+        result_t WaitAndReset() const {
+            VkResult result = Wait();
+            result || (result = Reset());
+            return result;
+        }
+        result_t Status() const {
+            VkResult result = vkGetFenceStatus(graphicsBase::Base().Device(), handle);
+            if (result < 0) //vkGetFenceStatus(...)成功时有两种结果，所以不能仅仅判断result是否非0
+                outStream << std::format("[ fence ] ERROR\nFailed to get the status of the fence!\nError code: {}\n", int32_t(result));
+            return result;
+        }
+        //Non-const Function
+        result_t Create(VkFenceCreateInfo& createInfo) {
+            createInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            VkResult result = vkCreateFence(graphicsBase::Base().Device(), &createInfo, nullptr, &handle);
+            if (result)
+                outStream << std::format("[ fence ] ERROR\nFailed to create a fence!\nError code: {}\n", int32_t(result));
+            return result;
+        }
+        result_t Create(VkFenceCreateFlags flags = 0) {
+            VkFenceCreateInfo createInfo = {
+                .flags = flags
+            };
+            return Create(createInfo);
+        }
+    };
+
+
+    class semaphore {
+        VkSemaphore handle = VK_NULL_HANDLE;
+    public:
+        //semaphore() = default;
+        semaphore(VkSemaphoreCreateInfo& createInfo) {
+            Create(createInfo);
+        }
+        //默认构造器创建未置位的信号量
+        semaphore(/*VkSemaphoreCreateFlags flags*/) {
+            Create();
+        }
+        semaphore(semaphore&& other) noexcept { MoveHandle; }
+        ~semaphore() { DestroyHandleBy(vkDestroySemaphore); }
+        //Getter
+        DefineHandleTypeOperator;
+        DefineAddressFunction;
+        //Non-const Function
+        result_t Create(VkSemaphoreCreateInfo& createInfo) {
+            createInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            VkResult result = vkCreateSemaphore(graphicsBase::Base().Device(), &createInfo, nullptr, &handle);
+            if (result)
+                outStream << std::format("[ semaphore ] ERROR\nFailed to create a semaphore!\nError code: {}\n", int32_t(result));
+            return result;
+        }
+        result_t Create(/*VkSemaphoreCreateFlags flags*/) {
+            VkSemaphoreCreateInfo createInfo = {};
+            return Create(createInfo);
+        }
     };
 }
